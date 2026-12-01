@@ -2926,7 +2926,7 @@ async function startProduction(){
 
     const response =
       await fetch(
-        "/api/generate",
+      "/api/video/generate",
         {
           method:"POST",
           body:form
@@ -2945,7 +2945,7 @@ async function startProduction(){
     }
 
 
-    if(!data.jobId){
+  if(!data.job || !data.job.id){
 
       throw new Error(
         "The server did not return a production job ID."
@@ -2964,7 +2964,7 @@ async function startProduction(){
 
 
     pollJob(
-      data.jobId
+    data.job.id
     );
 
 
@@ -3006,7 +3006,7 @@ async function pollJob(jobId){
 
     const response =
       await fetch(
-        "/api/jobs/" +
+      "/api/video/jobs/" +
         encodeURIComponent(jobId)
       );
 
