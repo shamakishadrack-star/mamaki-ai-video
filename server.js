@@ -8643,35 +8643,13 @@ set("ffmpeg", "✓ Ready");
 set("auth", "✓ Active");
 set("storage", "✓ Healthy");
 
-
-set(
- "ffmpeg",
-     ✓
- " Ready"
-);
-
-
-set(
- "auth",
-     ✓
- " Active"
-);
-
-
-set(
- "storage",
-     ✓
- " Healthy"
-);
-
-
 set(
  "recovery",
  st.recoveryConfigured
-
      ? "Configured"
      : "Not configured"
 );
+
 
 
 set(
