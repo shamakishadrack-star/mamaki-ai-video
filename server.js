@@ -8638,12 +8638,10 @@ set(
  "${I2V_MODEL}"
 );
 
-
-set(
- "server",
-     ✓
- " Healthy"
-);
+set("server", "✓ Healthy");
+set("ffmpeg", "✓ Ready");
+set("auth", "✓ Active");
+set("storage", "✓ Healthy");
 
 
 set(
