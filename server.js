@@ -1600,54 +1600,113 @@ async function saveUserCredits(
     return credits[userId];
 }
 
-
 async function addCredits(
     userId,
     amount,
     reason = "Credit purchase"
-){
-    const record =
-     await getUserCredits(userId);
+) {
+    return withMamakiBillingLock(
+        `credits:${userId}`,
+        async () => {
+            const record =
+                await getUserCredits(userId);
 
+            const n = Math.max(
+                0,
+                Math.round(Number(amount || 0))
+            );
 
-    const n = Math.max(
-     0,
-     Math.round(
-         Number(amount || 0)
-     )
+            record.credits += n;
+            record.issued += n;
+
+            if (!Array.isArray(record.history)) {
+                record.history = [];
+            }
+
+            record.history.push({
+                id: randomUUID(),
+                type: "credit",
+                amount: n,
+                reason,
+                createdAt: new Date().toISOString(),
+            });
+
+            if (record.history.length > 500) {
+                record.history =
+                    record.history.slice(-500);
+            }
+
+            return saveUserCredits(
+                userId,
+                record
+            );
+        }
     );
+}
 
 
-    record.credits += n;
-    record.issued += n;
+// Add purchased credits only once per Paystack reference.
+async function addCreditsOnce(
+    userId,
+    amount,
+    reference
+) {
+    return withMamakiBillingLock(
+        `credits:${userId}`,
+        async () => {
+            const record =
+                await getUserCredits(userId);
 
-    if (!Array.isArray(record.history)) {
-        record.history = [];
-    }
+            if (!Array.isArray(record.history)) {
+                record.history = [];
+            }
 
+            const reason =
+                `Paystack payment ${reference}`;
 
-    record.history.push({
-        id: randomUUID(),
-        type: "credit",
-        amount: n,
-        reason,
-        createdAt:
-            new Date().toISOString(),
-    });
+            const alreadyAdded =
+                record.history.some((item) =>
+                    item.paymentReference === reference ||
+                    item.reason === reason
+                );
 
+            if (alreadyAdded) {
+                return record;
+            }
 
-    if (
-        record.history.length >
-        500
-    ){
-        record.history =
-            record.history.slice(-500);
-    }
+            const n = Number(amount);
 
+            if (
+                !Number.isFinite(n) ||
+                n <= 0
+            ) {
+                throw new Error(
+                    "Invalid credit quantity."
+                );
+            }
 
-    return saveUserCredits(
-        userId,
-        record
+            record.credits += n;
+            record.issued += n;
+
+            record.history.push({
+                id: randomUUID(),
+                type: "credit",
+                amount: n,
+                reason,
+                paymentReference: reference,
+                createdAt: new Date().toISOString(),
+            });
+
+            if (record.history.length > 500) {
+                record.history =
+                    record.history.slice(-500);
+            }
+
+            return saveUserCredits(
+                userId,
+                record
+            );
+        }
     );
 }
 
@@ -1656,61 +1715,53 @@ async function consumeCredits(
     userId,
     amount,
     reason = "AI generation"
-){
-    const record =
-        await getUserCredits(userId);
+) {
+    return withMamakiBillingLock(
+        `credits:${userId}`,
+        async () => {
+            const record =
+                await getUserCredits(userId);
 
+            const n = Math.max(
+                0,
+                Math.round(Number(amount || 0))
+            );
 
-    const n = Math.max(
-        0,
-        Math.round(
-            Number(amount || 0)
-        )
+            if (record.credits < n) {
+                return {
+                    ok: false,
+                    credits: record.credits,
+                    required: n,
+                };
+            }
+
+            record.credits -= n;
+            record.consumed += n;
+
+            if (!Array.isArray(record.history)) {
+                record.history = [];
+            }
+
+            record.history.push({
+                id: randomUUID(),
+                type: "consume",
+                amount: -n,
+                reason,
+                createdAt: new Date().toISOString(),
+            });
+
+            await saveUserCredits(
+                userId,
+                record
+            );
+
+            return {
+                ok: true,
+                credits: record.credits,
+                consumed: n,
+            };
+        }
     );
-
-
-    if (
-        record.credits < n
-    ){
-
-        return {
-         ok: false,
-         credits: record.credits,
-         required: n,
-        };
-    }
-
-
-    record.credits -= n;
-    record.consumed += n;
-
-
-    if (!Array.isArray(record.history)) {
-        record.history = [];
-    }
-
-
-    record.history.push({
-        id: randomUUID(),
-        type: "consume",
-        amount: -n,
-        reason,
-        createdAt:
-         new Date().toISOString(),
-    });
-
-
-    await saveUserCredits(
-        userId,
-        record
-    );
-
-
-    return {
-        ok: true,
-        credits: record.credits,
-        consumed: n,
-    };
 }
 
 
@@ -1718,48 +1769,42 @@ async function refundCredits(
     userId,
     amount,
     reason = "Generation refund"
-){
-    const record =
-        await getUserCredits(userId);
+) {
+    return withMamakiBillingLock(
+        `credits:${userId}`,
+        async () => {
+            const record =
+                await getUserCredits(userId);
 
+            const n = Math.max(
+                0,
+                Math.round(Number(amount || 0))
+            );
 
-    const n = Math.max(
-        0,
+            record.credits += n;
+            record.refunded += n;
 
-        Math.round(
-            Number(amount || 0)
-        )
+            if (!Array.isArray(record.history)) {
+                record.history = [];
+            }
+
+            record.history.push({
+                id: randomUUID(),
+                type: "refund",
+                amount: n,
+                reason,
+                createdAt: new Date().toISOString(),
+            });
+
+            await saveUserCredits(
+                userId,
+                record
+            );
+
+            return record;
+        }
     );
-
-
-    record.credits += n;
-    record.refunded += n;
-
-
-    if (!Array.isArray(record.history)) {
-        record.history = [];
-    }
-
-
-    record.history.push({
-        id: randomUUID(),
-        type: "refund",
-        amount: n,
-        reason,
-        createdAt:
-            new Date().toISOString(),
-    });
-
-
-    await saveUserCredits(
-        userId,
-        record
-    );
-
-
-    return record;
 }
-
 
 async function getFinance() {
     const finance = await readJson(
