@@ -3192,27 +3192,26 @@ async function findPaymentByReference(
     );
 }
 
-async function savePayment(
-    payment
-){
-    const payments =
-        await readJson(
-         PAYMENTS_FILE,
-         {}
-        );
 
+async function savePayment(payment) {
+    return withMamakiBillingLock(
+        "payments-file",
+        async () => {
+            const payments = await readJson(
+                PAYMENTS_FILE,
+                {}
+            );
 
-    payments[payment.id] =
-        payment;
+            payments[payment.id] = payment;
 
+            await writeJson(
+                PAYMENTS_FILE,
+                payments
+            );
 
-    await writeJson(
-        PAYMENTS_FILE,
-        payments
+            return payment;
+        }
     );
-
-
-    return payment;
 }
 
 
