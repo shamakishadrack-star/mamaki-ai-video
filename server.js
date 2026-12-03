@@ -253,7 +253,6 @@ async function readJson(file, fallback = {}) {
 async function writeJson(file, data) {
     const temp = `${file}.${randomUUID()}.tmp`;
 
-
     await fs.writeFile(
         temp,
         JSON.stringify(data, null, 2),
@@ -263,6 +262,41 @@ async function writeJson(file, data) {
     await fs.rename(temp, file);
 }
 
+
+// ========================================================
+// MAMAKI BILLING OPERATION LOCK
+// Prevents overlapping file updates in this Node process.
+// ========================================================
+
+const mamakiBillingLocks = new Map();
+
+async function withMamakiBillingLock(key, operation) {
+    const previous =
+        mamakiBillingLocks.get(key) ||
+        Promise.resolve();
+
+    let release;
+
+    const current = new Promise((resolve) => {
+        release = resolve;
+    });
+
+    mamakiBillingLocks.set(key, current);
+
+    await previous.catch(() => {});
+
+    try {
+        return await operation();
+    } finally {
+        release();
+
+        if (
+            mamakiBillingLocks.get(key) === current
+        ) {
+            mamakiBillingLocks.delete(key);
+        }
+    }
+}
 
 function cleanText(value, max = 10000) {
     return String(value || "")
