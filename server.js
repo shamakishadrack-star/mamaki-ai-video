@@ -3263,91 +3263,117 @@ async function savePayment(payment) {
 async function fulfillPayment(
     reference,
     providerData = null
-){
-    const existing =
-        await findPaymentByReference(
-         reference
-        );
+) {
+    return withMamakiBillingLock(
+        `payment:${reference}`,
+        async () => {
+            const existing =
+                await findPaymentByReference(reference);
 
+            if (!existing) {
+                throw new Error(
+                    "Payment reference was not found."
+                );
+            }
 
-    if (!existing) {
-        throw new Error(
-         "Payment reference was not found."
-        );
-    }
+            if (existing.fulfilledAt) {
+                return existing;
+            }
 
+            if (
+                !providerData ||
+                providerData.status !== "success"
+            ) {
+                throw new Error(
+                    "Paystack has not confirmed a successful payment."
+                );
+            }
 
-    if (
-        existing.fulfilledAt
-    ){
-        return existing;
-    }
+            if (
+                String(providerData.reference || "") !==
+                String(reference)
+            ) {
+                throw new Error(
+                    "Paystack payment reference mismatch."
+                );
+            }
 
+            const expectedAmount =
+                Math.round(Number(existing.amount) * 100);
 
-    const credits =
-        Number(
-         existing.credits || 0
+            const actualAmount =
+                Number(providerData.amount);
 
-    );
+            if (
+                !Number.isFinite(expectedAmount) ||
+                expectedAmount <= 0 ||
+                !Number.isFinite(actualAmount) ||
+                actualAmount !== expectedAmount
+            ) {
+                throw new Error(
+                    "Paystack payment amount does not match the order."
+                );
+            }
 
+            const expectedCurrency =
+                String(existing.currency || "").toUpperCase();
 
-if (
-    !Number.isFinite(
-        credits
-    ) ||
-    credits <= 0
-){
-    throw new Error(
-        "Invalid payment credit quantity."
-    );
-}
+            const actualCurrency =
+                String(providerData.currency || "").toUpperCase();
 
+            if (
+                !expectedCurrency ||
+                actualCurrency !== expectedCurrency
+            ) {
+                throw new Error(
+                    "Paystack payment currency mismatch."
+                );
+            }
 
-await addCredits(
-    existing.userId,
-    credits,
-    `Paystack payment ${reference}`
-);
+            const credits =
+                Number(existing.credits);
 
+            if (
+                !Number.isFinite(credits) ||
+                credits <= 0
+            ) {
+                throw new Error(
+                    "Invalid payment credit quantity."
+                );
+            }
 
-existing.status =
-    "success";
+            // Credit delivery is idempotent.
+            await addCreditsOnce(
+                existing.userId,
+                credits,
+                reference
+            );
 
+            // Financial revenue is also idempotent.
+            await recordFinance(
+                "revenue",
+                Number(existing.amount),
+                "MAMAKI credit purchase",
+                {
+                    paymentId: existing.id,
+                    reference,
+                    userId: existing.userId,
+                    credits,
+                },
+                `paystack:${reference}`
+            );
 
-existing.fulfilledAt =
-    new Date().toISOString();
+            existing.status = "success";
+            existing.fulfilledAt =
+                new Date().toISOString();
+            existing.providerData = providerData;
 
+            await savePayment(existing);
 
-existing.providerData =
-    providerData;
-
-
-await savePayment(
-    existing
-);
-
-
-await recordFinance(
-    "revenue",
-    Number(
-        existing.amount || 0
-    ),
-    "MAMAKI credit purchase",
-    {
-        paymentId:
-         existing.id,
-        reference,
-        userId:
-         existing.userId,
-        credits,
-
+            return existing;
         }
     );
-
-
-    return existing;
 }
-
 
 function verifyPaystackSignature(
     req
