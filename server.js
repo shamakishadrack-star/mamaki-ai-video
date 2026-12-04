@@ -3374,6 +3374,43 @@ async function fulfillPayment(
     );
 }
 
+async function updatePaymentStatus(
+    reference,
+    status,
+    providerData = null
+) {
+    return withMamakiBillingLock(
+        `payment:${reference}`,
+        async () => {
+            const payment =
+                await findPaymentByReference(reference);
+
+            if (!payment) {
+                return null;
+            }
+
+            if (payment.fulfilledAt) {
+                return payment;
+            }
+
+            if (
+                !["failed", "abandoned"].includes(status)
+            ) {
+                return payment;
+            }
+
+            payment.status = status;
+            payment.providerData = providerData;
+            payment.statusUpdatedAt =
+                new Date().toISOString();
+
+            await savePayment(payment);
+
+            return payment;
+        }
+    );
+}
+
 function verifyPaystackSignature(
     req
 ){
