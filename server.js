@@ -6617,97 +6617,89 @@ const data =
 
 
 app.get(
- "/api/billing/payment/:reference",
- requireUser,
- async (req, res) => {
-     try {
-         const payment =
-             await findPaymentByReference(
-                 req.params.reference
-             );
+    "/api/billing/payment/:reference",
+    requireUser,
+    async (req, res) => {
+        try {
+            const payment =
+                await findPaymentByReference(
+                    req.params.reference
+                );
 
+            if (
+                !payment ||
+                payment.userId !== req.user.id
+            ) {
+                return res.status(404).json({
+                    ok: false,
+                    error: "PAYMENT_NOT_FOUND",
+                    message: "Payment not found.",
+                });
+            }
 
-         if (
-             !payment ||
-             payment.userId !==
-                 req.user.id
-         ){
-             return res.status(404).json({
-                 ok: false,
-                 error:
-                  "PAYMENT_NOT_FOUND",
-                 message:
-                  "Payment not found.",
-             });
-         }
+            if (
+                PAYSTACK_SECRET_KEY &&
+                payment.status !== "success"
+            ) {
+                try {
+                    const verified =
+                        await paystackRequest(
+                            `/transaction/verify/${encodeURIComponent(
+                                payment.reference
+                            )}`,
+                            { method: "GET" }
+                        );
 
- if (
-     PAYSTACK_SECRET_KEY &&
-     payment.status !==
-         "success"
- ){
-     try {
-         const verified =
-             await paystackRequest(
-              `/transaction/verify/${encodeURIComponent(
-                  payment.reference
-              )}`,
-              {
-                  method: "GET",
-              }
-             );
+                    const data = verified.data;
 
+                    if (data?.status === "success") {
+                        await fulfillPayment(
+                            payment.reference,
+                            data
+                        );
+                    } else if (
+                        ["failed", "abandoned"].includes(
+                            String(data?.status || "").toLowerCase()
+                        )
+                    ) {
+                        await updatePaymentStatus(
+                            payment.reference,
+                            String(data.status).toLowerCase(),
+                            data
+                        );
+                    }
+                } catch (error) {
+                    await recordError(error, {
+                        route: "/api/billing/payment/:reference",
+                        userId: req.user.id,
+                    });
+                }
+            }
 
-         if (
-             verified.data?.status ===
-             "success"
-         ){
-             await fulfillPayment(
-              payment.reference,
-              verified.data
-             );
-         }
-     } catch {
-         // Webhook or later verification may still complete payment.
-     }
- }
+            const latest =
+                await findPaymentByReference(
+                    payment.reference
+                );
 
+            return res.json({
+                ok: true,
+                payment: latest || payment,
+            });
 
- const latest =
-     await findPaymentByReference(
-         payment.reference
-     );
+        } catch (error) {
+            await recordError(error, {
+                route: "/api/billing/payment/:reference",
+                userId: req.user.id,
+            });
 
-
- res.json({
-     ok: true,
-     payment:
-         latest || payment,
- });
-} catch (error) {
- await recordError(
-     error,
-     {
-         route:
-
-               "/api/billing/payment/:reference",
-              userId:
-               req.user.id,
-          }
-         );
-
-
-         res.status(500).json({
-          ok: false,
-          error:
-              "PAYMENT_STATUS_FAILED",
-          message:
-              "Unable to check payment status.",
-         });
-     }
- }
+            return res.status(500).json({
+                ok: false,
+                error: "PAYMENT_STATUS_FAILED",
+                message: "Unable to check payment status.",
+            });
+        }
+    }
 );
-
 
 async function processPaystackWebhook(
  req,
