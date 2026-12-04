@@ -6701,68 +6701,49 @@ app.get(
     }
 );
 
-async function processPaystackWebhook(
- req,
- res
-){
- if (
-     !verifyPaystackSignature(
-         req
-     )
- ){
-     return res.status(401).json({
-         ok: false,
-         error:
-          "INVALID_SIGNATURE",
-     });
- }
+async function processPaystackWebhook(req, res) {
+    if (!verifyPaystackSignature(req)) {
+        return res.status(401).json({
+            ok: false,
+            error: "INVALID_SIGNATURE",
+        });
+    }
 
+    try {
+        const event = req.body || {};
+        const reference = event.data?.reference;
 
- try {
-     const event =
-         req.body || {};
+        if (!reference) {
+            return res.sendStatus(200);
+        }
 
-
-     if (
-         event.event ===
-          "charge.success" &&
-         event.data?.reference
-     ){
-         await fulfillPayment(
-          event.data.reference,
-          event.data
-
+        if (event.event === "charge.success") {
+            await fulfillPayment(
+                reference,
+                event.data
+            );
+        } else if (event.event === "charge.failed") {
+            await updatePaymentStatus(
+                reference,
+                "failed",
+                event.data
             );
         }
 
+        return res.sendStatus(200);
 
-        res.sendStatus(200);
     } catch (error) {
-        await recordError(
-            error,
-            {
-                route:
-                    req.originalUrl,
-            }
-        );
+        await recordError(error, {
+            route: req.originalUrl,
+        });
 
-
-        res.sendStatus(200);
+        // Allow Paystack to retry processing errors.
+        return res.status(500).json({
+            ok: false,
+            error: "PAYSTACK_WEBHOOK_PROCESSING_FAILED",
+        });
     }
 }
-
-
-app.post(
-    "/api/billing/paystack/webhook",
-    processPaystackWebhook
-);
-
-
-app.post(
-    "/api/payments/paystack/webhook",
-    processPaystackWebhook
-);
-
 
 /* ========================================================= ADMIN API
 ========================================================= */
