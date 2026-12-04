@@ -3259,7 +3259,6 @@ async function savePayment(payment) {
     );
 }
 
-
 async function fulfillPayment(
     reference,
     providerData = null
