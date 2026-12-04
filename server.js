@@ -6744,7 +6744,15 @@ async function processPaystackWebhook(req, res) {
         });
     }
 }
+app.post(
+    "/api/billing/paystack/webhook",
+    processPaystackWebhook
+);
 
+app.post(
+    "/api/payments/paystack/webhook",
+    processPaystackWebhook
+);
 /* ========================================================= ADMIN API
 ========================================================= */
 
