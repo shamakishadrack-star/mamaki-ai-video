@@ -1812,7 +1812,6 @@ async function getFinance() {
         {}
     );
 
-
     return {
         revenue: Number(
             finance.revenue || 0
@@ -1823,26 +1822,28 @@ async function getFinance() {
         providerCosts: Number(
             finance.providerCosts || 0
         ),
-
         fees: Number(
-         finance.fees || 0
+            finance.fees || 0
         ),
         otherExpenses: Number(
-         finance.otherExpenses || 0
+            finance.otherExpenses || 0
         ),
         withdrawals: Number(
-         finance.withdrawals || 0
+            finance.withdrawals || 0
         ),
         transactions:
-         Array.isArray(
-             finance.transactions
-         )
-             ? finance.transactions
-             : [],
+            Array.isArray(
+                finance.transactions
+            )
+                ? finance.transactions
+                : [],
+        processedKeys:
+            finance.processedKeys &&
+            typeof finance.processedKeys === "object"
+                ? finance.processedKeys
+                : {},
     };
 }
-
-
 async function saveFinance(finance) {
     await writeJson(
         FINANCE_FILE,
@@ -1858,71 +1859,119 @@ async function recordFinance(
     type,
     amount,
     description,
-    meta = {}
-){
-    const finance =
-        await getFinance();
+    meta = {},
+    idempotencyKey = null
+) {
+    return withMamakiBillingLock(
+        "finance-file",
+        async () => {
+            const finance = await getFinance();
 
+            if (
+                !finance.processedKeys ||
+                typeof finance.processedKeys !== "object"
+            ) {
+                finance.processedKeys = {};
+            }
 
-    const n = Number(amount || 0);
+            const key = String(
+                idempotencyKey || ""
+            ).trim();
 
+            // Prevent the same payment from recording revenue twice.
+            if (
+                key &&
+                finance.processedKeys[key]
+            ) {
+                return finance;
+            }
 
-    if (type === "revenue") {
-        finance.revenue += n;
-    }
+            // Recognize existing payment records.
+            if (
+                type === "revenue" &&
+                meta.reference &&
+                meta.paymentId &&
+                finance.transactions.some((item) =>
+                    item.type === "revenue" &&
+                    item.reference === meta.reference &&
+                    item.paymentId === meta.paymentId
+                )
+            ) {
+                if (key) {
+                    finance.processedKeys[key] = {
+                        type,
+                        reference: meta.reference,
+                        createdAt: new Date().toISOString(),
+                    };
 
+                    await saveFinance(finance);
+                }
 
-    if (type === "refund") {
-        finance.refunds += n;
-    }
+                return finance;
+            }
 
-    if (type === "provider_cost") {
-        finance.providerCosts += n;
-    }
+            const n = Number(amount || 0);
 
+            if (!Number.isFinite(n) || n < 0) {
+                throw new Error(
+                    "Invalid finance transaction amount."
+                );
+            }
 
-    if (type === "fee") {
-        finance.fees += n;
-    }
+            if (type === "revenue") {
+                finance.revenue += n;
+            }
 
+            if (type === "refund") {
+                finance.refunds += n;
+            }
 
-    if (type === "expense") {
-        finance.otherExpenses += n;
-    }
+            if (type === "provider_cost") {
+                finance.providerCosts += n;
+            }
 
+            if (type === "fee") {
+                finance.fees += n;
+            }
 
-    if (type === "withdrawal") {
-        finance.withdrawals += n;
-    }
+            if (type === "expense") {
+                finance.otherExpenses += n;
+            }
 
+            if (type === "withdrawal") {
+                finance.withdrawals += n;
+            }
 
-    finance.transactions.push({
-        id: randomUUID(),
-        type,
-        amount: n,
-        description:
-         description || "",
-        createdAt:
-         new Date().toISOString(),
-        ...meta,
-    });
+            finance.transactions.push({
+                id: randomUUID(),
+                type,
+                amount: n,
+                description: description || "",
+                createdAt: new Date().toISOString(),
+                ...(key ? { idempotencyKey: key } : {}),
+                ...meta,
+            });
 
+            // Keep permanent processed payment records.
+            if (key) {
+                finance.processedKeys[key] = {
+                    type,
+                    reference: meta.reference || "",
+                    createdAt: new Date().toISOString(),
+                };
+            }
 
-    if (
-        finance.transactions.length >
-        2000
-    ){
-        finance.transactions =
-         finance.transactions.slice(-2000);
-    }
+            if (finance.transactions.length > 2000) {
+                finance.transactions =
+                    finance.transactions.slice(-2000);
+            }
 
+            await saveFinance(finance);
 
-    await saveFinance(finance);
-
-
-    return finance;
+            return finance;
+        }
+    );
 }
-
 
 function calculateProfit(
     finance
