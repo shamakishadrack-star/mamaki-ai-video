@@ -3502,56 +3502,123 @@ async function updatePaymentStatus(
     );
 }
 
-function verifyPaystackSignature(
-    req
-){
+function verifyPaystackSignature(req) {
+    const webhookSecret = String(
+        process.env.PAYSTACK_WEBHOOK_SECRET || ""
+    ).trim();
+
+    const rawBody = req.rawBody;
+
+    if (!Buffer.isBuffer(rawBody)) {
+        return false;
+    }
+
+    // New Paystack webhook signature.
+    const modernSignature = String(
+        req.headers["paystack-signature"] || ""
+    ).trim();
+
+    if (modernSignature) {
+        if (!webhookSecret) {
+            return false;
+        }
+
+        let timestamp = null;
+        const signatures = [];
+
+        for (const part of modernSignature.split(",")) {
+            const index = part.indexOf("=");
+
+            if (index === -1) continue;
+
+            const name = part.slice(0, index).trim();
+            const value = part.slice(index + 1).trim();
+
+            if (name === "t") {
+                if (
+                    timestamp !== null ||
+                    !/^[0-9]+$/.test(value)
+                ) {
+                    return false;
+                }
+
+                timestamp = Number(value);
+            }
+
+            if (name === "v1") {
+                const separator = value.indexOf(":");
+
+                if (separator !== -1) {
+                    signatures.push(
+                        value.slice(separator + 1)
+                    );
+                }
+            }
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+
+        if (
+            !Number.isSafeInteger(timestamp) ||
+            Math.abs(now - timestamp) > 300 ||
+            signatures.length === 0
+        ) {
+            return false;
+        }
+
+        const expected = createHmac(
+            "sha512",
+            webhookSecret
+        )
+            .update(`${timestamp}.`)
+            .update(rawBody)
+            .digest();
+
+        return signatures.some((signature) => {
+            if (!/^[0-9a-f]{128}$/i.test(signature)) {
+                return false;
+            }
+
+            const actual = Buffer.from(
+                signature,
+                "hex"
+            );
+
+            return (
+                actual.length === expected.length &&
+                timingSafeEqual(actual, expected)
+            );
+        });
+    }
+
+    // Older Paystack signature compatibility.
     if (!PAYSTACK_SECRET_KEY) {
         return false;
     }
 
+    const oldSignature = String(
+        req.headers["x-paystack-signature"] || ""
+    ).trim();
 
-    const signature = String(
-        req.headers[
-            "x-paystack-signature"
-        ] || ""
-    );
-
-
-    if (!signature) {
+    if (!/^[0-9a-f]{128}$/i.test(oldSignature)) {
         return false;
     }
 
+    const expected = createHmac(
+        "sha512",
+        PAYSTACK_SECRET_KEY
+    )
+        .update(rawBody)
+        .digest();
 
-    const raw =
-        req.rawBody ||
-        Buffer.from(
-            JSON.stringify(
-                req.body || {}
-            )
-        );
-
-
-    const expected =
-        createHmac(
-            "sha512",
-            PAYSTACK_SECRET_KEY
-        )
-            .update(raw)
-            .digest("hex");
-
+    const actual = Buffer.from(
+        oldSignature,
+        "hex"
+    );
 
     return (
-        signature.length ===
-            expected.length &&
-        timingSafeEqual(
-            Buffer.from(
-                signature
-
-         ),
-         Buffer.from(
-             expected
-         )
-     )
+        actual.length === expected.length &&
+        timingSafeEqual(actual, expected)
     );
 }
 
