@@ -1661,16 +1661,48 @@ async function addCreditsOnce(
                 record.history = [];
             }
 
-            const reason =
-                `Paystack payment ${reference}`;
+            if (
+                !record.paymentReferences ||
+                typeof record.paymentReferences !== "object" ||
+                Array.isArray(record.paymentReferences)
+            ) {
+                record.paymentReferences = {};
+            }
 
-            const alreadyAdded =
-                record.history.some((item) =>
-                    item.paymentReference === reference ||
-                    item.reason === reason
+            const ref = String(
+                reference || ""
+            ).trim();
+
+            if (!ref) {
+                throw new Error(
+                    "Missing payment reference."
                 );
+            }
 
-            if (alreadyAdded) {
+            const reason =
+                `Paystack payment ${ref}`;
+
+            // Restore older payment references from history.
+            for (const item of record.history) {
+                const oldRef = String(
+                    item.paymentReference || ""
+                ).trim();
+
+                if (oldRef) {
+                    record.paymentReferences[oldRef] = {
+                        restored: true,
+                    };
+                }
+
+                if (item.reason === reason) {
+                    record.paymentReferences[ref] = {
+                        restored: true,
+                    };
+                }
+            }
+
+            // Do not issue credits twice for one payment.
+            if (record.paymentReferences[ref]) {
                 return record;
             }
 
@@ -1685,18 +1717,29 @@ async function addCreditsOnce(
                 );
             }
 
+            const createdAt =
+                new Date().toISOString();
+
             record.credits += n;
             record.issued += n;
+
+            // Permanently remember this payment reference.
+            record.paymentReferences[ref] = {
+                amount: n,
+                createdAt,
+            };
 
             record.history.push({
                 id: randomUUID(),
                 type: "credit",
                 amount: n,
                 reason,
-                paymentReference: reference,
-                createdAt: new Date().toISOString(),
+                paymentReference: ref,
+                createdAt,
             });
 
+            // Keep recent history without deleting
+            // permanent payment-reference records.
             if (record.history.length > 500) {
                 record.history =
                     record.history.slice(-500);
@@ -1709,7 +1752,6 @@ async function addCreditsOnce(
         }
     );
 }
-
 
 async function consumeCredits(
     userId,
