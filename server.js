@@ -3236,7 +3236,8 @@ async function createNarration(
         voice ||
             "en-US-AriaNeural",
         {
-            output,
+       
+         output,
         }
     );
 
