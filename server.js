@@ -1806,11 +1806,11 @@ async function consumeCredits(
     );
 }
 
-
 async function refundCredits(
     userId,
     amount,
-    reason = "Generation refund"
+    reason = "Generation refund",
+    reference = null
 ) {
     return withMamakiBillingLock(
         `credits:${userId}`,
@@ -1823,18 +1823,43 @@ async function refundCredits(
                 Math.round(Number(amount || 0))
             );
 
-            record.credits += n;
-            record.refunded += n;
+            if (!Number.isFinite(n) || n <= 0) {
+                throw new Error(
+                    "Invalid credit refund amount."
+                );
+            }
 
             if (!Array.isArray(record.history)) {
                 record.history = [];
             }
+
+            // Prevent the same job from being refunded twice.
+            if (reference) {
+                const alreadyRefunded =
+                    record.history.some(
+                        (entry) =>
+                            entry.type === "refund" &&
+                            entry.reference === reference
+                    );
+
+                if (alreadyRefunded) {
+                    return {
+                        ...record,
+                        refundAlreadyProcessed: true,
+                    };
+                }
+            }
+
+            record.credits += n;
+            record.refunded =
+                (Number(record.refunded) || 0) + n;
 
             record.history.push({
                 id: randomUUID(),
                 type: "refund",
                 amount: n,
                 reason,
+                reference,
                 createdAt: new Date().toISOString(),
             });
 
