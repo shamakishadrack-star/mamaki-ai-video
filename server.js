@@ -5317,40 +5317,39 @@ if (
 }
 
 
-const charged =
-    await consumeCredits(
-     req.user.id,
-     creditCost,
-     "AI video generation"
-    );
-
-
-if (!charged.ok) {
-    return res.status(402).json({
-     ok: false,
-     error:
-         "INSUFFICIENT_CREDITS",
-     message:
-         "Insufficient MAMAKI credits.",
-     required:
-         creditCost,
-     credits:
-         charged.credits,
-    });
-}
-
-
 const job =
     await createVideoJob(
-     req.user,
-     {
-         ...req.body,
-         image:
-          req.file || null,
+        req.user,
+        {
+            ...req.body,
+            image: req.file || null,
+        }
+    );
 
-      }
-  );
+let charged;
 
+try {
+    charged = await consumeCredits(
+        req.user.id,
+        creditCost,
+        "AI video generation"
+    );
+} catch (error) {
+    jobs.delete(job.id);
+    throw error;
+}
+
+if (!charged.ok) {
+    jobs.delete(job.id);
+
+    return res.status(402).json({
+        ok: false,
+        error: "INSUFFICIENT_CREDITS",
+        message: "Insufficient MAMAKI credits.",
+        required: creditCost,
+        credits: charged.credits,
+    });
+}
 
  processVideoJob(
   job
