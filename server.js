@@ -3101,28 +3101,26 @@ job.completedAt =
             new Date().toISOString();
 
 
-        if (charged) {
-       await refundCredits(
-    job.userId,
-    job.creditCost,
-    "Failed AI generation",
-    `video-job:${job.id}`
+if (charged) {
+    await refundCredits(
+        job.userId,
+        job.creditCost,
+        "Failed AI generation",
+        `video-job:${job.id}`
+    );
+}
+
+await recordError(
+    error,
+    {
+        route: "/api/video/generate",
+        jobId: job.id,
+        userId: job.userId,
+        code: classified.code,
+    }
 );
-        await recordError(
-            error,
-            {
-                route:
-                 "/api/video/generate",
-                jobId:
-                 job.id,
-                userId:
-                 job.userId,
-                code:
-                 classified.code,
-            }
-        );
 
-
+     
         return job;
     } finally {
         for (
