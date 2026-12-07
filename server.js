@@ -1806,6 +1806,7 @@ async function consumeCredits(
     );
 }
 
+
 async function refundCredits(
     userId,
     amount,
@@ -1818,14 +1819,24 @@ async function refundCredits(
             const record =
                 await getUserCredits(userId);
 
-            const n = Math.max(
-                0,
-                Math.round(Number(amount || 0))
-            );
+            const n = Number(amount);
+            const ref = String(
+                reference || ""
+            ).trim();
 
-            if (!Number.isFinite(n) || n <= 0) {
+            if (
+                !Number.isFinite(n) ||
+                n <= 0 ||
+                !Number.isInteger(n)
+            ) {
                 throw new Error(
                     "Invalid credit refund amount."
+                );
+            }
+
+            if (!ref) {
+                throw new Error(
+                    "A unique refund reference is required."
                 );
             }
 
@@ -1833,35 +1844,68 @@ async function refundCredits(
                 record.history = [];
             }
 
-            // Prevent the same job from being refunded twice.
-            if (reference) {
-                const alreadyRefunded =
-                    record.history.some(
-                        (entry) =>
-                            entry.type === "refund" &&
-                            entry.reference === reference
-                    );
+            if (
+                !record.refundReferences ||
+                typeof record.refundReferences !== "object" ||
+                Array.isArray(record.refundReferences)
+            ) {
+                record.refundReferences = {};
+            }
 
-                if (alreadyRefunded) {
-                    return {
-                        ...record,
-                        refundAlreadyProcessed: true,
+            // Restore previously recorded refund references.
+            for (const entry of record.history) {
+                const oldRef = String(
+                    entry.reference || ""
+                ).trim();
+
+                if (
+                    entry.type === "refund" &&
+                    oldRef
+                ) {
+                    record.refundReferences[oldRef] = {
+                        restored: true,
                     };
                 }
             }
 
-            record.credits += n;
+            // Never refund the same job twice.
+            if (record.refundReferences[ref]) {
+                return {
+                    ...record,
+                    refundAlreadyProcessed: true,
+                };
+            }
+
+            const createdAt =
+                new Date().toISOString();
+
+            record.credits =
+                Number(record.credits || 0) + n;
+
             record.refunded =
                 (Number(record.refunded) || 0) + n;
+
+            // Keep the permanent reference separately
+            // from the limited recent transaction history.
+            record.refundReferences[ref] = {
+                amount: n,
+                reason,
+                createdAt,
+            };
 
             record.history.push({
                 id: randomUUID(),
                 type: "refund",
                 amount: n,
                 reason,
-                reference,
-                createdAt: new Date().toISOString(),
+                reference: ref,
+                createdAt,
             });
+
+            if (record.history.length > 500) {
+                record.history =
+                    record.history.slice(-500);
+            }
 
             await saveUserCredits(
                 userId,
