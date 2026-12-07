@@ -3087,36 +3087,46 @@ job.completedAt =
   )}`;
 
 
- await recordUsage(
-  job.userId,
-  "ai",
-  job.duration
- );
+    // The final video exists. Do not refund the user
+    // because a later bookkeeping operation fails.
+    charged = false;
 
+    try {
+        await recordUsage(
+            job.userId,
+            "ai",
+            job.duration
+        );
 
- const costUsd =
-  (job.duration / 5) *
-  PROVIDER_COST_480P_USD;
+        const costUsd =
+            (job.duration / 5) *
+            PROVIDER_COST_480P_USD;
 
+        await recordFinance(
+            "provider_cost",
+            costUsd *
+                (await getPricing()).fx.rate,
+            "Replicate AI video generation",
+            {
+                jobId: job.id,
+                userId: job.userId,
+                duration: job.duration,
+            },
+            `video-job-cost:${job.id}`
+        );
+    } catch (bookkeepingError) {
+        await recordError(
+            bookkeepingError,
+            {
+                route: "/api/video/generate",
+                stage: "post-generation-bookkeeping",
+                jobId: job.id,
+                userId: job.userId,
+            }
+        );
+    }
 
- await recordFinance(
-  "provider_cost",
-  costUsd *
-      (await getPricing()).fx.rate,
-  "Replicate AI video generation",
-  {
-      jobId: job.id,
-      userId: job.userId,
-      duration:
-       job.duration,
-  }
- );
-
-
- charged = false;
-
-
- return job;
+       return job;
 } catch (error) {
  job.status =
   "failed";
@@ -3146,12 +3156,24 @@ job.completedAt =
 
 
 if (charged) {
-    await refundCredits(
-        job.userId,
-        job.creditCost,
-        "Failed AI generation",
-        `video-job:${job.id}`
-    );
+    try {
+        await refundCredits(
+            job.userId,
+            job.creditCost,
+            "Failed AI generation",
+            `video-job:${job.id}`
+        );
+    } catch (refundError) {
+        await recordError(
+            refundError,
+            {
+                route: "/api/video/generate",
+                stage: "credit-refund",
+                jobId: job.id,
+                userId: job.userId,
+            }
+        );
+    }
 }
 
 await recordError(
