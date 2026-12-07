@@ -3102,14 +3102,12 @@ job.completedAt =
 
 
         if (charged) {
-            await refundCredits(
-                job.userId,
-                job.creditCost,
-                "Failed AI generation"
-            );
-        }
-
-
+       await refundCredits(
+    job.userId,
+    job.creditCost,
+    "Failed AI generation",
+    `video-job:${job.id}`
+);
         await recordError(
             error,
             {
