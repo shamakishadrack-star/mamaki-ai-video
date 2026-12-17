@@ -5569,133 +5569,305 @@ app.get(
 /* ========================================================= FREE STUDIO
 ========================================================= */
 
+const studioPhotoUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        files: 50,
+        fileSize: 8 * 1024 * 1024,
+        fields: 10,
+    },
+});
+
+const STUDIO_TRANSITIONS = [
+    "fade",
+    "dissolve",
+    "wipeleft",
+    "wiperight",
+    "wipeup",
+    "wipedown",
+    "slideleft",
+    "slideright",
+    "slideup",
+    "slidedown",
+    "circleopen",
+    "circleclose",
+    "pixelize",
+    "radial",
+    "smoothleft",
+    "smoothright",
+    "smoothup",
+    "smoothdown",
+];
 
 app.post(
- "/api/studio/photo-video",
- requireUser,
- upload.single("image"),
- async (req, res) => {
-     try {
-         if (!req.file) {
-          return res.status(400).json({
-              ok: false,
-              error:
-               "IMAGE_REQUIRED",
-              message:
-               "Please upload an image.",
+    "/api/studio/photo-video",
+    requireUser,
+    studioPhotoUpload.array("photos", 50),
+    async (req, res) => {
+        const temporaryFiles = [];
 
-    });
-}
+        try {
+            const photos = Array.isArray(req.files)
+                ? req.files
+                : [];
 
+            if (photos.length < 1) {
+                return res.status(400).json({
+                    ok: false,
+                    error: "PHOTOS_REQUIRED",
+                    message: "Please select at least one photo.",
+                });
+            }
 
-const prompt =
-    cleanText(
-     req.body.prompt ||
-         "Create a smooth cinematic camera movement from this image.",
-     3000
-    );
+            if (photos.length > 50) {
+                return res.status(400).json({
+                    ok: false,
+                    error: "TOO_MANY_PHOTOS",
+                    message: "A maximum of 50 photos is allowed.",
+                });
+            }
 
+            const allowedTypes = [
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+            ];
 
-const duration =
-    Math.min(
-     5,
-     normalizeDuration(
-         req.body.duration ||
-          5
-     )
-    );
+            for (const photo of photos) {
+                if (!allowedTypes.includes(photo.mimetype)) {
+                    return res.status(400).json({
+                        ok: false,
+                        error: "INVALID_IMAGE_TYPE",
+                        message: "Only JPG, PNG and WEBP photos are supported.",
+                    });
+                }
+            }
 
+            let durations;
 
-const inputFile =
-    path.join(
-     TMP,
-     `${randomUUID()}-${safeFileName(
-         req.file.originalname,
-         "image.jpg"
-     )}`
-    );
+            try {
+                durations = JSON.parse(
+                    req.body.durations || "[]"
+                );
+            } catch {
+                return res.status(400).json({
+                    ok: false,
+                    error: "INVALID_DURATIONS",
+                    message: "Photo durations are invalid.",
+                });
+            }
 
+            if (!Array.isArray(durations)) {
+                return res.status(400).json({
+                    ok: false,
+                    error: "INVALID_DURATIONS",
+                    message: "Photo durations must be an array.",
+                });
+            }
 
-await fs.writeFile(
-    inputFile,
-    req.file.buffer
+            if (durations.length !== photos.length) {
+                return res.status(400).json({
+                    ok: false,
+                    error: "DURATION_COUNT_MISMATCH",
+                    message: "Each photo must have a display duration.",
+                });
+            }
+
+            durations = durations.map((value) => {
+                const seconds = Number(value);
+
+                if (
+                    !Number.isFinite(seconds) ||
+                    seconds < 1 ||
+                    seconds > 60
+                ) {
+                    throw new Error(
+                        "Each photo duration must be between 1 and 60 seconds."
+                    );
+                }
+
+                return seconds;
+            });
+
+            const totalDuration = durations.reduce(
+                (sum, value) => sum + value,
+                0
+            );
+
+            if (totalDuration > 600) {
+                return res.status(400).json({
+                    ok: false,
+                    error: "VIDEO_TOO_LONG",
+                    message: "The total slideshow duration cannot exceed 10 minutes.",
+                });
+            }
+
+            const ratio = normalizeRatio(req.body.ratio);
+
+            const transition = STUDIO_TRANSITIONS.includes(
+                req.body.transition
+            )
+                ? req.body.transition
+                : "fade";
+
+            const transitionDuration = Math.min(
+                1,
+                Number(req.body.transitionDuration) || 0.5,
+                ...durations.map((value) => value / 2)
+            );
+
+            const size = ratio === "9:16"
+                ? "720:1280"
+                : ratio === "1:1"
+                ? "720:720"
+                : "1280:720";
+
+            const output = path.join(
+                OUTPUTS,
+                `${randomUUID()}.mp4`
+            );
+
+            const workingOutput = path.join(
+                TMP,
+                `${randomUUID()}-slideshow.mp4`
+            );
+
+            temporaryFiles.push(workingOutput);
+
+            const args = ["-y"];
+
+            for (let i = 0; i < photos.length; i++) {
+                const photo = photos[i];
+
+                const inputFile = path.join(
+                    TMP,
+                    `${randomUUID()}-${safeFileName(
+                        photo.originalname,
+                        "photo.jpg"
+                    )}`
+                );
+
+                await fs.writeFile(
+                    inputFile,
+                    photo.buffer
+                );
+
+                temporaryFiles.push(inputFile);
+
+                args.push(
+                    "-loop",
+                    "1",
+                    "-framerate",
+                    "25",
+                    "-t",
+                    String(durations[i]),
+                    "-i",
+                    inputFile
+                );
+            }
+
+            const filters = [];
+
+            for (let i = 0; i < photos.length; i++) {
+                filters.push(
+                    `[${i}:v]` +
+                    `scale=${size}:force_original_aspect_ratio=decrease,` +
+                    `pad=${size}:(ow-iw)/2:(oh-ih)/2,` +
+                    `setsar=1,fps=25,format=yuv420p,settb=AVTB[v${i}]`
+                );
+            }
+
+            let previous = "v0";
+            let elapsed = durations[0];
+
+            for (let i = 1; i < photos.length; i++) {
+                const next = `v${i}`;
+                const outputLabel = `x${i}`;
+
+                const offset = Math.max(
+                    0,
+                    elapsed - transitionDuration
+                );
+
+                filters.push(
+                    `[${previous}][${next}]` +
+                    `xfade=transition=${transition}:` +
+                    `duration=${transitionDuration}:` +
+                    `offset=${offset.toFixed(3)}` +
+                    `[${outputLabel}]`
+                );
+
+                previous = outputLabel;
+
+                elapsed += durations[i] - transitionDuration;
+            }
+
+            args.push(
+                "-filter_complex",
+                filters.join(";"),
+                "-map",
+                `[${previous}]`,
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                workingOutput
+            );
+
+            await runFFmpeg(args);
+
+            await addWatermark(
+                workingOutput,
+                output
+            );
+
+            await recordUsage(
+                req.user.id,
+                "studio",
+                Math.round(elapsed)
+            );
+
+            res.json({
+                ok: true,
+                videoUrl:
+                    `/api/studio/file/${path.basename(output)}`,
+                photoCount: photos.length,
+                duration: Math.round(elapsed),
+                ratio,
+                transition,
+            });
+
+        } catch (error) {
+            await recordError(
+                error,
+                {
+                    route: "/api/studio/photo-video",
+                    userId: req.user.id,
+                }
+            );
+
+            res.status(500).json({
+                ok: false,
+                error: "PHOTO_VIDEO_FAILED",
+                message:
+                    error?.message ||
+                    "Unable to create photo video.",
+            });
+
+        } finally {
+            for (const file of temporaryFiles) {
+                await fs.unlink(file).catch(() => {});
+            }
+        }
+    }
 );
-
-
-const clip =
-    await generateSingleClip(
-     enhancePrompt(
-         prompt,
-         "Cinematic"
-     ),
-     duration,
-     normalizeRatio(
-         req.body.ratio
-     ),
-     inputFile
-    );
-
- const output =
-  path.join(
-      OUTPUTS,
-      `${randomUUID()}.mp4`
-  );
-
-
- await addWatermark(
-  clip,
-  output
- );
-
-
- await fs
-  .unlink(inputFile)
-  .catch(() => {});
-
-
- await fs
-  .unlink(clip)
-  .catch(() => {});
-
-
- await recordUsage(
-  req.user.id,
-  "studio"
- );
-
-
- res.json({
-  ok: true,
-  videoUrl:
-      `/api/studio/file/${path.basename(
-       output
-      )}`,
- });
-} catch (error) {
- await recordError(
-  error,
-  {
-      route:
-       "/api/studio/photo-video",
-      userId:
-       req.user.id,
-  }
- );
-
-
- res.status(500).json({
-  ok: false,
-
-             error:
-              "PHOTO_VIDEO_FAILED",
-             message:
-              error?.message ||
-              "Unable to create photo video.",
-         });
-     }
- }
-);
-
 
 app.post(
  "/api/studio/trim",
