@@ -3891,16 +3891,501 @@ async function createPhotoVideo(){
 
       throw new Error(
         "The server completed the job but returned no video."
+
+/* =========================================================
+   PHOTO → VIDEO — MULTI-PHOTO STUDIO
+========================================================= */
+
+window.mamakiStudioPhotos =
+  window.mamakiStudioPhotos || [];
+
+function openPhotoTool(){
+
+  openTool(
+    "🖼️ Photo → Video Studio",
+    `
+      <p style="color:#999">
+        Build a slideshow with up to 50 photos.
+        Add photos in batches, arrange them and choose
+        how long each photo appears.
+      </p>
+
+      <label>Select photos</label>
+
+      <input
+        id="photoFiles"
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        multiple
+        onchange="addStudioPhotos(this.files);this.value='';">
+
+      <div id="photoCount"
+        style="margin-top:12px;color:#bda1ff">
+        0 / 50 photos selected
+      </div>
+
+      <div id="studioPhotoList"
+        style="margin-top:12px">
+      </div>
+
+      <label>Apply the same duration to all photos</label>
+
+      <div style="display:flex;gap:8px">
+        <input
+          id="photoApplyDuration"
+          type="number"
+          value="5"
+          min="1"
+          max="60"
+          style="flex:1">
+
+        <button
+          class="secondary"
+          onclick="applyStudioDuration()">
+          Apply to all
+        </button>
+      </div>
+
+      <label>Transition effect</label>
+
+      <select id="photoTransition">
+        <option value="fade">Fade</option>
+        <option value="dissolve">Dissolve</option>
+        <option value="wipeleft">Wipe Left</option>
+        <option value="wiperight">Wipe Right</option>
+        <option value="wipeup">Wipe Up</option>
+        <option value="wipedown">Wipe Down</option>
+        <option value="slideleft">Slide Left</option>
+        <option value="slideright">Slide Right</option>
+        <option value="slideup">Slide Up</option>
+        <option value="slidedown">Slide Down</option>
+        <option value="circleopen">Circle Open</option>
+        <option value="circleclose">Circle Close</option>
+        <option value="pixelize">Pixelize</option>
+        <option value="radial">Radial</option>
+        <option value="smoothleft">Smooth Left</option>
+        <option value="smoothright">Smooth Right</option>
+        <option value="smoothup">Smooth Up</option>
+        <option value="smoothdown">Smooth Down</option>
+      </select>
+
+      <label>Transition duration — seconds</label>
+
+      <input
+        id="photoTransitionDuration"
+        type="number"
+        value="0.5"
+        min="0.1"
+        max="1"
+        step="0.1">
+
+      <label>Video aspect ratio</label>
+
+      <select id="photoRatio">
+        <option value="16:9">16:9 — Landscape</option>
+        <option value="9:16">9:16 — Vertical</option>
+        <option value="1:1">1:1 — Square</option>
+      </select>
+
+      <button
+        class="primary"
+        style="width:100%;margin-top:15px"
+        onclick="createPhotoVideo()">
+        Create Photo Video
+      </button>
+
+      <div
+        id="toolResult"
+        class="tool-result">
+      </div>
+    `
+  );
+
+  renderStudioPhotos();
+}
+
+
+/* ADD PHOTOS WITHOUT LOSING EARLIER SELECTIONS */
+
+function addStudioPhotos(files){
+
+  const selected = Array.from(files || []);
+  const photos = window.mamakiStudioPhotos;
+
+  let added = 0;
+
+  for(const file of selected){
+
+    if(photos.length >= 50){
+      break;
+    }
+
+    if(![
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ].includes(file.type)){
+      continue;
+    }
+
+    if(file.size > 8 * 1024 * 1024){
+      showToast(
+        "Photo too large",
+        file.name + " is larger than 8 MB.",
+        "warning"
+      );
+      continue;
+    }
+
+    photos.push({
+      file,
+      duration: 5,
+      preview: URL.createObjectURL(file)
+    });
+
+    added++;
+  }
+
+  renderStudioPhotos();
+
+  if(photos.length >= 50){
+    showToast(
+      "Photo limit reached",
+      "MAMAKI supports a maximum of 50 photos.",
+      "warning"
+    );
+  }else if(added){
+    showToast(
+      "Photos added",
+      added + " photo(s) added successfully.",
+      "success"
+    );
+  }
+}
+
+
+/* DISPLAY SELECTED PHOTOS */
+
+function renderStudioPhotos(){
+
+  const photos = window.mamakiStudioPhotos;
+
+  const list =
+    document.getElementById("studioPhotoList");
+
+  const count =
+    document.getElementById("photoCount");
+
+  if(!list || !count) return;
+
+  count.textContent =
+    photos.length + " / 50 photos selected";
+
+  if(!photos.length){
+
+    list.innerHTML =
+      '<p style="color:#999">No photos selected yet.</p>';
+
+    return;
+  }
+
+  list.innerHTML = photos.map((photo,index) => `
+
+    <div style="
+      display:flex;
+      align-items:center;
+      gap:10px;
+      padding:10px;
+      margin-bottom:9px;
+      background:#11111a;
+      border:1px solid rgba(255,255,255,.1);
+      border-radius:12px;
+    ">
+
+      <img
+        src="${escapeAttribute(photo.preview)}"
+        style="
+          width:65px;
+          height:65px;
+          object-fit:cover;
+          border-radius:9px;
+        ">
+
+      <div style="flex:1;min-width:0">
+
+        <strong>
+          Photo ${index + 1}
+        </strong>
+
+        <div style="
+          color:#999;
+          font-size:11px;
+          overflow-wrap:anywhere;
+        ">
+          ${escapeHtml(photo.file.name)}
+        </div>
+
+        <label>Display duration (seconds)</label>
+
+        <input
+          type="number"
+          min="1"
+          max="60"
+          value="${photo.duration}"
+          onchange="setStudioPhotoDuration(${index},this.value)"
+          style="padding:8px">
+
+        <div style="
+          display:flex;
+          gap:5px;
+          margin-top:8px;
+          flex-wrap:wrap;
+        ">
+
+          <button
+            class="secondary"
+            onclick="moveStudioPhoto(${index},-1)"
+            ${index === 0 ? "disabled" : ""}>
+            ↑
+          </button>
+
+          <button
+            class="secondary"
+            onclick="moveStudioPhoto(${index},1)"
+            ${index === photos.length - 1 ? "disabled" : ""}>
+            ↓
+          </button>
+
+          <button
+            class="secondary"
+            onclick="removeStudioPhoto(${index})">
+            Remove
+          </button>
+
+        </div>
+
+      </div>
+
+    </div>
+
+  `).join("");
+}
+
+
+/* CHANGE INDIVIDUAL PHOTO DURATION */
+
+function setStudioPhotoDuration(index,value){
+
+  const seconds = Number(value);
+
+  if(!Number.isFinite(seconds) ||
+     seconds < 1 ||
+     seconds > 60){
+
+    showToast(
+      "Invalid duration",
+      "Use between 1 and 60 seconds per photo.",
+      "warning"
+    );
+
+    renderStudioPhotos();
+    return;
+  }
+
+  window.mamakiStudioPhotos[index].duration =
+    seconds;
+
+  renderStudioPhotos();
+}
+
+
+/* APPLY DURATION TO ALL PHOTOS */
+
+function applyStudioDuration(){
+
+  const input =
+    document.getElementById("photoApplyDuration");
+
+  if(!input) return;
+
+  const seconds = Number(input.value);
+
+  if(!Number.isFinite(seconds) ||
+     seconds < 1 ||
+     seconds > 60){
+
+    showToast(
+      "Invalid duration",
+      "Choose between 1 and 60 seconds.",
+      "warning"
+    );
+
+    return;
+  }
+
+  window.mamakiStudioPhotos.forEach(photo => {
+    photo.duration = seconds;
+  });
+
+  renderStudioPhotos();
+
+  showToast(
+    "Duration applied",
+    "All photos now use " + seconds + " seconds.",
+    "success"
+  );
+}
+
+
+/* REMOVE A PHOTO */
+
+function removeStudioPhoto(index){
+
+  const photos = window.mamakiStudioPhotos;
+
+  if(!photos[index]) return;
+
+  URL.revokeObjectURL(photos[index].preview);
+
+  photos.splice(index,1);
+
+  renderStudioPhotos();
+}
+
+
+/* REORDER PHOTOS */
+
+function moveStudioPhoto(index,direction){
+
+  const photos = window.mamakiStudioPhotos;
+
+  const target = index + direction;
+
+  if(target < 0 || target >= photos.length){
+    return;
+  }
+
+  [
+    photos[index],
+    photos[target]
+  ] = [
+    photos[target],
+    photos[index]
+  ];
+
+  renderStudioPhotos();
+}
+
+
+/* CREATE PHOTO VIDEO */
+
+async function createPhotoVideo(){
+
+  const photos = window.mamakiStudioPhotos;
+
+  if(!photos.length){
+
+    showToast(
+      "Photos required",
+      "Select at least one photo.",
+      "warning"
+    );
+
+    return;
+  }
+
+  const totalDuration =
+    photos.reduce(
+      (sum,photo) => sum + Number(photo.duration),
+      0
+    );
+
+  if(totalDuration > 600){
+
+    showToast(
+      "Video too long",
+      "The total slideshow duration cannot exceed 600 seconds.",
+      "warning"
+    );
+
+    return;
+  }
+
+  const form = new FormData();
+
+  photos.forEach(photo => {
+
+    form.append(
+      "photos",
+      photo.file
+    );
+
+  });
+
+  form.append(
+    "durations",
+    JSON.stringify(
+      photos.map(photo => photo.duration)
+    )
+  );
+
+  form.append(
+    "ratio",
+    document.getElementById("photoRatio").value
+  );
+
+  form.append(
+    "transition",
+    document.getElementById("photoTransition").value
+  );
+
+  form.append(
+    "transitionDuration",
+    document.getElementById("photoTransitionDuration").value
+  );
+
+  const result =
+    document.getElementById("toolResult");
+
+  result.textContent =
+    "Creating your photo video. Please wait...";
+
+  try{
+
+    const response = await fetch(
+      "/api/studio/photo-video",
+      {
+        method:"POST",
+        body:form
+      }
+    );
+
+    const data = await response.json();
+
+    if(!response.ok){
+      throw makeApiError(data);
+    }
+
+    const url = data.videoUrl;
+
+    if(!url){
+
+      throw new Error(
+        "The server did not return the video address."
       );
 
     }
 
-
     result.innerHTML = `
+
+      <p style="color:#43e6a3">
+        Your photo video is ready!
+      </p>
 
       <video
         controls
         playsinline
+        style="width:100%;border-radius:14px"
         src="${escapeAttribute(url)}">
       </video>
 
@@ -3915,8 +4400,13 @@ async function createPhotoVideo(){
 
       </div>
 
-    `;
+      <p style="color:#999;font-size:12px">
+        ${data.photoCount} photos ·
+        ${data.duration} seconds ·
+        ${escapeHtml(data.transition)} transition
+      </p>
 
+    `;
 
     showToast(
       "Photo video created",
@@ -3924,18 +4414,14 @@ async function createPhotoVideo(){
       "success"
     );
 
-
   }catch(error){
 
     result.textContent =
-      friendlyError(
-        error.message
-      );
+      friendlyError(error.message);
 
   }
 
 }
-
 
 /* =========================================================
    TRIM
